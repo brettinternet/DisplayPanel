@@ -144,8 +144,8 @@ enum MirrorSessionTopology {
     /// `baseline` (see PublicMirrorSession.visible); like removals, they free
     /// positions and the main role from the exact baseline.
     static func matches(_ session: PublicMirrorSession, current: RecoverySnapshot,
-                        repairingTarget: String? = nil) -> Bool {
-        let view = session.visible(in: current)
+                        repairingTarget: String? = nil, leavingOutAbsentBystanders: Bool = false) -> Bool {
+        let view = session.visible(in: current, leavingOutAbsentBystanders: leavingOutAbsentBystanders)
         return matches(baseline: view.baseline, removals: view.removals, current: current,
                        repairingTarget: repairingTarget, turnedOff: session.turnedOff)
     }
@@ -362,6 +362,8 @@ struct MirrorController {
     }
     /// Nil keeps Turn off unavailable, so tests never reach the private setter.
     var turnOffBackend: DisplayTurnOffBackend?
+    /// Nil leaves a reset rotation for the user, so tests never reach the private setter.
+    var rotate: ((UInt32, Double) throws -> Void)?
 
     func mirror(selector: String, source: String, store: RecoveryStore,
                 expectedTarget: DisplayHideIdentity? = nil,
@@ -580,7 +582,7 @@ struct MirrorController {
     private func resumeWakeSession(_ expectation: DisplayHideWakeExpectation,
                                    store: RecoveryStore) throws -> RecoveryJournal {
         var journal = try store.load()
-        let before = try engine.capture()
+        var before = try engine.capture()
         guard journal.id.uuidString.caseInsensitiveCompare(expectation.journalID) == .orderedSame,
               journal.wakeResumeIdentity() == expectation.journalIdentity,
               before.stableTopologyIdentity() == expectation.observedTopologyIdentity,
@@ -592,7 +594,12 @@ struct MirrorController {
         }
         // A turned-off display keeps whatever macOS did with it; never turn it off again.
         let turnedOff = session.turnedOff
-        let baseline = session.visible(in: before).baseline
+        // A monitor still dark after wake (e.g. an OLED panel refresh) leaves
+        // macOS no saved arrangement for the smaller set, so it applies its
+        // default: no mirrors, no rotation. Resume on the displays present when
+        // no removal or Turn off involves the missing one; Show still needs it.
+        let absent = session.absentBystanders(in: before)
+        let baseline = session.visible(in: before, leavingOutAbsentBystanders: true).baseline
         let ids = Set(expectation.resumeRemovalIDs.map { $0.lowercased() })
         let removals = session.removals.filter { ids.contains($0.id.uuidString.lowercased()) }
         guard ids.count == expectation.resumeRemovalIDs.count, removals.count == ids.count,
@@ -604,11 +611,12 @@ struct MirrorController {
               }) else {
             throw RecoveryError.unsafe("wake resume removal intent changed or a Show was interrupted")
         }
-        try baseline.validateRestoration(to: before)
+        // Rotation is restored after every other check; until then only it may differ.
+        try baseline.validateRestoration(to: absent.isEmpty ? before : before.rotated(as: baseline))
         let targets = Set(removals.map(\.targetUUID))
         let savedMain = session.baseline.displays.first(where: \.main)
-        // With the saved main turned off, macOS chose the visible main: stage mirrors only.
-        let mainTurnedOff = savedMain.map { turnedOff.contains($0.uuid) } ?? false
+        // With the saved main turned off or missing, macOS chose the visible main: stage mirrors only.
+        let mainTurnedOff = savedMain.map { turnedOff.contains($0.uuid) || absent.contains($0.uuid) } ?? false
         let mainUUID = savedMain.flatMap { savedMain in
             targets.contains(savedMain.uuid)
                 ? removals.first(where: { $0.targetUUID == savedMain.uuid })?.sourceUUID : savedMain.uuid
@@ -621,22 +629,26 @@ struct MirrorController {
             throw RecoveryError.unsafe("wake resume has no unambiguous visible main display")
         }
         // Accept lost/intact owned mirrors, not external mirrors or a mode
-        // change on an unrelated visible desktop.
-        for display in before.displays where !turnedOff.contains(display.uuid) {
-            let saved = baseline.displays.first { $0.uuid == display.uuid }!
-            if let removal = removals.first(where: { $0.targetUUID == display.uuid }) {
-                guard !display.builtin,
-                      (display.active && display.mirrorUUID == nil) ||
-                        (!display.active && display.mirrorUUID == removal.sourceUUID) else {
-                    throw RecoveryError.unsafe("wake resume target is unavailable or has an unrelated mirror")
-                }
-            } else {
-                guard display.active == saved.active, display.mirrorUUID == saved.mirrorUUID,
-                      display.mode == saved.mode else {
-                    throw RecoveryError.unsafe("wake resume changed an unrelated desktop or its mode")
+        // change on an unrelated visible desktop. A rotated mode compares
+        // once its rotation is back.
+        func checkDesktops() throws {
+            for display in before.displays where !turnedOff.contains(display.uuid) {
+                let saved = baseline.displays.first { $0.uuid == display.uuid }!
+                if let removal = removals.first(where: { $0.targetUUID == display.uuid }) {
+                    guard !display.builtin,
+                          (display.active && display.mirrorUUID == nil) ||
+                            (!display.active && display.mirrorUUID == removal.sourceUUID) else {
+                        throw RecoveryError.unsafe("wake resume target is unavailable or has an unrelated mirror")
+                    }
+                } else {
+                    guard display.active == saved.active, display.mirrorUUID == saved.mirrorUUID,
+                          display.rotation != saved.rotation || display.mode == saved.mode else {
+                        throw RecoveryError.unsafe("wake resume changed an unrelated desktop or its mode")
+                    }
                 }
             }
         }
+        try checkDesktops()
         let origins = try (mainTurnedOff ? [] : baseline.displays)
             .filter { !targets.contains($0.uuid) && !turnedOff.contains($0.uuid) && $0.active }
             .sorted { $0.uuid != mainUUID && $1.uuid == mainUUID }
@@ -665,10 +677,16 @@ struct MirrorController {
             }
         }
         try validateAwake()
+        if !absent.isEmpty {
+            before = try restoreWakeRotations(baseline, before: before)
+            try baseline.validateRestoration(to: before)
+            try checkDesktops()
+            try validateAwake()
+        }
         // A repeated/own-write notification is not another write. Mirror-only
         // verification is insufficient here: visible origins/main must match too.
         func matchesWakeLayout(_ current: RecoverySnapshot) -> Bool {
-            let view = session.visible(in: current)
+            let view = session.visible(in: current, leavingOutAbsentBystanders: true)
             return MirrorSessionTopology.matchesWakeLayout(baseline: view.baseline, removals: view.removals,
                                                            current: current, turnedOff: turnedOff)
         }
@@ -723,6 +741,30 @@ struct MirrorController {
             }
             throw error
         }
+    }
+
+    /// macOS's default layout resets rotation, which display configuration
+    /// can't set. Only a partial wake resume restores it toward the journaled
+    /// baseline: one private write per display, never retried.
+    private func restoreWakeRotations(_ baseline: RecoverySnapshot,
+                                      before: RecoverySnapshot) throws -> RecoverySnapshot {
+        let drifted = baseline.displays.filter { saved in
+            before.displays.contains { $0.uuid == saved.uuid && $0.rotation != saved.rotation }
+        }
+        // Without a writer, validateRestoration refuses the changed rotation.
+        guard !drifted.isEmpty, let rotate else { return before }
+        try before.verify(engine.capture())
+        for display in drifted { try rotate(display.id, display.rotation) }
+        var rotated = before
+        try engine.converge {
+            rotated = try engine.capture()
+            guard drifted.allSatisfy({ saved in
+                rotated.displays.contains { $0.uuid == saved.uuid && $0.id == saved.id && $0.rotation == saved.rotation }
+            }) else {
+                throw RecoveryError.unsafe("wake resume rotation did not verify")
+            }
+        }
+        return rotated
     }
 
     private func validateWakeResumeExpectation(

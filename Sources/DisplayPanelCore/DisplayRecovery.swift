@@ -109,7 +109,7 @@ struct RecoveryDisplay: Codable, Equatable {
     let active: Bool
     var x: Int32
     var y: Int32
-    let rotation: Double
+    var rotation: Double
     let mirrorUUID: String?
     var mode: RecoveryMode
     let colorSpace: String?
@@ -139,7 +139,7 @@ private struct StableRecoveryDisplayIdentity: Codable {
     let active: Bool
     let x: Int32
     let y: Int32
-    let rotation: Double
+    var rotation: Double
     let mirrorUUID: String?
     let mode: RecoveryMode
     let colorSpace: String?
@@ -338,6 +338,15 @@ struct RecoverySnapshot: Codable, Equatable {
             var display = saved
             display.mode = saved.mode.offered(in: available(saved.id)) ?? saved.mode
             return display
+        }, hostModel: hostModel)
+    }
+
+    /// This topology with each display's rotation taken from `baseline`.
+    func rotated(as baseline: Self) -> Self {
+        Self(bootSession: bootSession, osBuild: osBuild, userID: userID, displays: displays.map { display in
+            var rotated = display
+            rotated.rotation = baseline.displays.first { $0.uuid == display.uuid }?.rotation ?? display.rotation
+            return rotated
         }, hostModel: hostModel)
     }
 

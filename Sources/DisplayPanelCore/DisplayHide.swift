@@ -494,10 +494,17 @@ public struct DisplayHideController {
         })
         // Absent turned-off displays are left out, as in Show.
         let view = session.visible(in: current)
-        let sessionVerified = MirrorSessionTopology.matches(session, current: current)
+        // A wake resume can verify without a missing bystander; Show can't.
+        let sessionVerified = MirrorSessionTopology.matches(session, current: current, leavingOutAbsentBystanders: true)
+        let absent = session.baseline.displays.filter { session.absentBystanders(in: current).contains($0.uuid) }
         let restorationFailure: String?
         do { try view.baseline.validateRestoration(to: current); restorationFailure = nil }
-        catch { restorationFailure = error.localizedDescription }
+        catch {
+            let onlyAbsent = !absent.isEmpty && (try? session.visible(in: current, leavingOutAbsentBystanders: true)
+                .baseline.validateRestoration(to: current)) != nil
+            restorationFailure = !onlyAbsent ? error.localizedDescription
+                : "Turn on \(absent.map { $0.name ?? "the missing display" }.joined(separator: " and ")) to Show."
+        }
         let modeFailure: String?
         do {
             try mirror.preflightModes(MirrorSessionTopology.showModeBaseline(

@@ -106,7 +106,8 @@ also keeps the display off the desktop. Choosing **Mirror** forgets the input.
   Spaces.
 - After sleep, or when a hidden monitor re-links to the Mac, DisplayPanel repairs
   lost mirrors and layout once without switching inputs or showing displays.
-  Changed identities or failed checks leave the display in recovery. See
+  This includes a wake where an unrelated monitor stays dark; Show then waits
+  for that monitor. Changed identities or failed checks leave the display in recovery. See
   [wake recovery](display-recovery.md#sleep-wake-and-reboot) and
   [input-return recovery](display-recovery.md#monitor-input-return-while-hidden).
 - **Mirror** sends no DDC commands. Use the monitor's input button if needed.

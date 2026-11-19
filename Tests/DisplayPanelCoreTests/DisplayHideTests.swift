@@ -364,6 +364,78 @@ final class DisplayHideTests: XCTestCase {
         }
     }
 
+    func testWakeWithAMissingBystanderResumesHideAndRotationButKeepsTheJournalForShow() throws {
+        // Recorded 2026-11-18: an OLED monitor stayed dark through wake, so macOS
+        // applied its default layout (no mirrors, no rotation) to the rest.
+        func layout(hidden: Bool, rotated: Bool, otherPresent: Bool) throws -> RecoverySnapshot {
+            try snapshot { displays in
+                if rotated {
+                    displays[0]["rotation"] = 90
+                    displays[0]["mode"] = ["id": 1, "width": 1080, "height": 1920, "pixelWidth": 1080,
+                                           "pixelHeight": 1920, "refreshRate": 60, "flags": 0]
+                }
+                if hidden {
+                    displays[1]["mirrorUUID"] = self.sourceUUID
+                    displays[1]["active"] = false
+                } else if !rotated {
+                    displays[0]["main"] = false
+                    displays[0]["x"] = -1920
+                    displays[1]["main"] = true
+                    displays[1]["x"] = 0
+                }
+                if !otherPresent { displays.remove(at: 2) }
+            }
+        }
+        let baseline = try layout(hidden: false, rotated: true, otherPresent: true)
+        var journal = RecoveryJournal(snapshot: baseline, publicMirrorSession: PublicMirrorSession(
+            baseline: baseline, removals: [PublicMirrorRemoval(target: baseline.displays[1], source: baseline.displays[0],
+                                                               beforeOperation: baseline, state: .mirrored)]))
+        journal.state = .mirrored
+        try save(journal)
+        topology.snapshot = try layout(hidden: false, rotated: false, otherPresent: false)
+        let expectation = try wakeExpectation(controller().inspect(), targetUUID: targetUUID, resumeSession: true)
+
+        var rotations: [UInt32: Double] = [:]
+        var staged: [UInt32] = []
+        var origins: [UInt32: [Int32]] = [:]
+        let transaction = MirrorTransaction(
+            begin: { OpaquePointer(bitPattern: 1)! },
+            stage: { _, target, _ in staged.append(target) },
+            complete: { _, _ in
+                XCTAssertEqual(staged, [self.targetID])
+                XCTAssertEqual(origins, [self.sourceID: [0, 0]], "the source takes back its saved main role")
+                self.topology.snapshot = try layout(hidden: true, rotated: true, otherPresent: false)
+            },
+            cancel: { _ in XCTFail("resume commits") },
+            stageOrigin: { _, id, x, y in origins[id] = [x, y] }
+        )
+        let core = controller(transaction: transaction, rotate: { id, degrees in
+            rotations[id] = degrees
+            self.topology.snapshot = try layout(hidden: false, rotated: true, otherPresent: false)
+        })
+        topology.asleepDisplayIDs = [sourceID]
+        XCTAssertThrowsError(try core.hide(target: expectation.target, source: expectation.source,
+                                           awayInput: nil, wakeExpectation: expectation))
+        XCTAssertEqual(rotations, [:], "every refusal that doesn't need rotation precedes the private write")
+        topology.asleepDisplayIDs = []
+        XCTAssertNoThrow(try core.hide(target: expectation.target, source: expectation.source,
+                                       awayInput: nil, wakeExpectation: expectation))
+        XCTAssertEqual(rotations, [sourceID: 90], "rotation returns before the mode and layout checks")
+
+        let resumed = try core.inspect()
+        XCTAssertEqual(resumed.journal?.id, journal.id.uuidString)
+        XCTAssertEqual(resumed.journal?.mirrorTopologyVerified, true)
+        let removal = try XCTUnwrap(resumed.removals.first)
+        XCTAssertTrue(removal.isUnresolved && removal.topologyVerified && removal.state == "mirrored")
+        XCTAssertFalse(removal.canShow)
+        XCTAssertEqual(removal.showRefusal, "Turn on Other to Show.")
+        XCTAssertThrowsError(try core.show(expectedJournalID: journal.id.uuidString, targetUUID: targetUUID),
+                             "Show still restores only the full saved set")
+
+        topology.snapshot = try layout(hidden: true, rotated: true, otherPresent: true)
+        XCTAssertTrue(try XCTUnwrap(core.inspect().removals.first).canShow)
+    }
+
     func testExplicitShowRecoversMissingModeAfterInputReturnWithoutTreatingOnlineAsIntent() throws {
         for scenario in ["mirrors-return", "separate", "unverified", "late-mode", "failed", "no-ddc", "no-input",
                          "timeout", "unstable", "identity-before", "identity-after", "journal-after", "other-mode"] {
@@ -1387,8 +1459,9 @@ final class DisplayHideTests: XCTestCase {
 
     private func controller(transaction: MirrorTransaction = MirrorTransaction(),
                              restore: ((RecoverySnapshot) throws -> Void)? = nil,
+                             rotate: ((UInt32, Double) throws -> Void)? = nil,
                              pause: @escaping () -> Void = {}) -> DisplayHideController {
-        let mirror = MirrorController(
+        var mirror = MirrorController(
             records: { self.topology.records },
             operationLock: { self.operationStore },
             engine: RecoveryEngine(
@@ -1404,6 +1477,7 @@ final class DisplayHideTests: XCTestCase {
             availableModes: { self.topology.availableModes[$0] ?? [] },
             transaction: transaction
         )
+        mirror.rotate = rotate
         return DisplayHideController(
             store: store,
             mirror: mirror,

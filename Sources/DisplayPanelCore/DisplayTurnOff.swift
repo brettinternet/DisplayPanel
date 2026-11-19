@@ -84,6 +84,7 @@ extension MirrorController {
     static var production: Self {
         var controller = Self()
         controller.turnOffBackend = .production
+        controller.rotate = { try DisplayRotation.set($0, degrees: $1) }
         return controller
     }
 

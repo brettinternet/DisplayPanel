@@ -91,6 +91,15 @@ a hidden display missing its saved mode stays **Hidden**, not **Needs recovery**
 and does not block another display's Show. Only its own Show needs that exact
 mode back. The original layout and modes remain journaled.
 
+A monitor that stays dark through wake (for example during an OLED panel refresh)
+leaves macOS no saved arrangement for the smaller set, so it applies its default:
+no mirrors, no rotation, any main. When the missing monitor is neither hidden, a
+mirror source nor turned off, wake resume mirrors the hidden displays again on
+the displays present, restores their saved rotation once with MonitorPanel's
+private `MPDisplay setOrientation:`, and restores the saved main and origins
+when the saved main is present (otherwise macOS picks main). The journal keeps the
+full set, so the displays stay in recovery and Show waits for the missing monitor.
+
 Changed identities, unrelated mirrors, changed visible-display modes, interrupted
 Show operations or failed verification remain in recovery. There is no write
 retry, and explicit Hide/Show cancels pending wake resume. Resume requires intent

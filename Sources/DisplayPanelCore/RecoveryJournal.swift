@@ -93,10 +93,21 @@ struct PublicMirrorSession: Codable, Equatable {
         turnedOff.subtracting(current.displays.map(\.uuid))
     }
 
+    /// Saved displays absent from `current` that no unresolved removal or Turn
+    /// off involves, e.g. a monitor still dark after wake for a panel refresh.
+    func absentBystanders(in current: RecoverySnapshot) -> Set<String> {
+        let involved = removals.filter { !$0.state.resolved }.flatMap { [$0.targetUUID, $0.sourceUUID] }
+        return Set(baseline.displays.map(\.uuid)).subtracting(current.displays.map(\.uuid))
+            .subtracting(involved).subtracting(turnedOff)
+    }
+
     /// The session as mirror checks see it: displays turned off and absent
-    /// from `current` are left out of every saved snapshot.
-    func visible(in current: RecoverySnapshot) -> PublicMirrorSession {
-        let offline = offline(in: current)
+    /// from `current` are left out of every saved snapshot. Absent bystanders
+    /// are left out only for wake resume and its verification; Show still
+    /// needs the full set.
+    func visible(in current: RecoverySnapshot, leavingOutAbsentBystanders: Bool = false) -> PublicMirrorSession {
+        var offline = offline(in: current)
+        if leavingOutAbsentBystanders { offline.formUnion(absentBystanders(in: current)) }
         guard !offline.isEmpty else { return self }
         var view = self
         view.baseline = baseline.excluding(offline)
