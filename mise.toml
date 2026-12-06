@@ -1,7 +1,10 @@
+[tool_alias]
+backlog = "github:brettinternet/backlog"
+
 [tools]
-"github:brettinternet/backlog" = "latest"
-gitleaks = "latest"
-lefthook = "latest"
-prettier = "latest"
-shellcheck = "latest"
-task = "latest"
+backlog = "0.17.0"
+betterleaks = "1.10.1"
+lefthook = "2.3.1"
+prettier = "3.10.2"
+shellcheck = "0.12.0"
+task = "3.55.0"

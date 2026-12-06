@@ -1,0 +1,4 @@
+# Synthetic signing test fixtures and ABI documentation in historical commits.
+fd10a23ed8b932c7ac8f3e13e2a408a53240fc73:scripts/test-signing.py:generic-password:165
+bab006f6665b8078d384397593706ac2e9ee1062:scripts/test-signing.py:generic-password:148
+23baf12cb624b32fea1b042ec90ef12982332f03:docs/display-enable-abi.md:generic-password:51

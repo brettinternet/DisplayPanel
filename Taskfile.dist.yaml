@@ -31,7 +31,7 @@ tasks:
   setup:mise:
     desc: Install workstation tools
     cmds:
-      - mise trust -q -a
+      - mise trust -q
       - mise install -q
     preconditions:
       - sh: command -v mise
@@ -44,12 +44,20 @@ tasks:
     status:
       - test -f .env
 
+  setup:upgrade:
+    desc: Upgrade pinned project tools and rewrite mise.toml
+    cmd: mise upgrade --bump --local
+
   setup:lefthook:
     desc: Install Lefthook Git hooks
     cmds:
       - mise exec lefthook -- lefthook install
     preconditions:
       - test -f lefthook.yaml
+
+  security:
+    desc: Scan Git history for leaked secrets
+    cmd: mise exec betterleaks -- betterleaks git --redact --verbose --no-banner
 
   check:
     desc: Run formatting and lint checks
