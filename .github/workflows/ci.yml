@@ -36,7 +36,7 @@ jobs:
       DISPLAYPANEL_NOTARY_ISSUER_ID: ${{ secrets.DISPLAYPANEL_NOTARY_ISSUER_ID }}
     steps:
       - name: Check out source
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
       - name: Check signing identity import
         timeout-minutes: 2
         env:
@@ -87,7 +87,7 @@ jobs:
     runs-on: macos-26
     steps:
       - name: Check out source
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
       - name: Lint compiler warnings
         run: swift build --disable-sandbox --build-tests -Xswiftc -warnings-as-errors
       - name: Run tests
@@ -95,7 +95,7 @@ jobs:
         run: python3 scripts/test-ci.py 2>&1 | tee test-output.log
       - name: Upload test output
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-output
           path: |
@@ -124,13 +124,13 @@ jobs:
       DISPLAYPANEL_NOTARY_ISSUER_ID: ${{ secrets.DISPLAYPANEL_NOTARY_ISSUER_ID }}
     steps:
       - name: Check out source
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
       - name: Run tests
         timeout-minutes: 5
         run: python3 scripts/test-ci.py 2>&1 | tee test-output.log
       - name: Upload test output
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-output
           path: |
